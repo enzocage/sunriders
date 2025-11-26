@@ -1,0 +1,1053 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>The Sunriders Return - 1989</title>
+    <!-- Import a bold retro pixel font -->
+    <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            background-color: #000;
+            overflow: hidden;
+            font-family: 'Courier New', Courier, monospace;
+        }
+        /* Layering the canvases */
+        canvas {
+            display: block;
+            position: absolute;
+            top: 0;
+            left: 0;
+        }
+        #bgCanvas {
+            z-index: 0; /* Background Shader */
+        }
+        #amigaCanvas {
+            z-index: 1; /* Foreground Text/Logo */
+        }
+        
+        #loading {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: #ccc;
+            font-size: 24px;
+            text-transform: uppercase;
+            pointer-events: none;
+            text-shadow: 0 0 10px #fff;
+            z-index: 100;
+        }
+
+        /* --- SUBTLE RETRO BUTTON --- */
+        #musicBtn {
+            position: absolute;
+            top: 30px;
+            right: 30px;
+            background: transparent;
+            border: 2px solid rgba(255, 255, 255, 0.25);
+            color: rgba(255, 255, 255, 0.6);
+            padding: 12px 20px;
+            /* Use the new retro font */
+            font-family: 'Press Start 2P', cursive;
+            font-size: 10px; 
+            font-weight: normal; 
+            letter-spacing: 1px;
+            line-height: 1.5;
+            cursor: pointer;
+            text-transform: uppercase;
+            z-index: 101;
+            transition: border-color 0.4s ease, transform 0.2s;
+            backdrop-filter: blur(2px);
+            
+            /* Initial subtile Glow */
+            text-shadow: 0 0 5px rgba(255, 255, 255, 0.2);
+            box-shadow: 0 0 10px rgba(0, 0, 0, 0.5);
+        }
+
+        /* Default animation when NOT scanning */
+        #musicBtn:not(.retro-scan) {
+            animation: ghostPulse 4s infinite alternate;
+        }
+
+        #musicBtn:hover {
+            border-color: rgba(255, 255, 255, 0.8);
+            transform: scale(1.05);
+            box-shadow: 0 0 20px rgba(255, 255, 255, 0.2), inset 0 0 10px rgba(255, 255, 255, 0.05);
+        }
+
+        /* --- SCANNING ANIMATION CLASS --- */
+        .retro-scan {
+            background: linear-gradient(
+                to left, 
+                rgba(255,255,255,0.6) 20%, 
+                #ffff00 50%, 
+                rgba(255,255,255,0.6) 80%
+            );
+            background-size: 200% auto;
+            color: #000; /* Fallback */
+            background-clip: text;
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            
+            animation: scanAnim 1.0s linear forwards;
+            border-color: #ffff00 !important;
+            box-shadow: 0 0 15px #ffff00 !important;
+        }
+
+        @keyframes scanAnim {
+            0% {
+                background-position: 0% center;
+            }
+            100% {
+                background-position: -200% center;
+            }
+        }
+
+        @keyframes ghostPulse {
+            0% {
+                opacity: 0.5;
+                box-shadow: 0 0 5px rgba(255, 255, 255, 0.05);
+            }
+            100% {
+                opacity: 0.9;
+                box-shadow: 0 0 15px rgba(255, 255, 255, 0.2);
+            }
+        }
+    </style>
+</head>
+<body>
+
+    <div id="loading">Loading Assets...</div>
+    <button id="musicBtn">Turn On Sound</button>
+    
+    <!-- The Shader Background -->
+    <canvas id="bgCanvas"></canvas>
+    <!-- The Amiga Foreground -->
+    <canvas id="amigaCanvas"></canvas>
+
+    <!-- SHADER SOURCE CODE -->
+    <script id="fragShader" type="x-shader/x-fragment">
+        precision mediump float;
+        uniform float u_time;
+        uniform vec2 u_resolution;
+
+        // Dynamic Palette Uniforms
+        uniform vec3 u_pal_a;
+        uniform vec3 u_pal_b;
+        uniform vec3 u_pal_c;
+        uniform vec3 u_pal_d;
+
+        // NEW: Parametric Geometry Control
+        uniform float u_zoom;         // Camera Zoom
+        uniform float u_distort_amp;  // Amount of coordinate distortion
+        uniform float u_distort_freq; // Frequency of distortion
+        uniform float u_complexity;   // Multiplier for shapes/smin
+        uniform float u_speed_mult;   // Time multiplier
+        uniform float u_rotation;     // Global rotation
+
+        #define ACCENT_COL 0.78
+        #define BG_COL1 1.0
+        #define BG_COL2 1.0
+
+        float sdCircle(vec2 p, float size) {
+            return length(p) * size;
+        }
+
+        float smin( float a, float b, float k ) {
+            k *= 4.0;
+            float h = max( k-abs(a-b), 0.0 )/k;
+            return min(a,b) - h*h*k*(1.0/4.0);
+        }
+
+        // 2D Rotation Matrix
+        mat2 rot(float a) {
+            float s = sin(a);
+            float c = cos(a);
+            return mat2(c, -s, s, c);
+        }
+
+        float ring(vec2 uv, float r, float time) {
+            vec2 duv = uv;
+            
+            // Apply parametric twisting/distortion based on uniforms
+            float angle = atan(duv.y, duv.x) + time + dot(duv, duv)*u_distort_amp;
+            
+            duv.x = cos(angle) * length(uv);
+            duv.y = sin(angle) * length(uv);
+            
+            // Apply complexity to ring count/position
+            float c0 = sdCircle(duv + vec2(0.0, -r), 0.1 * u_complexity);
+            float c1 = sdCircle(duv + vec2(-r, 0.0), 0.1 * u_complexity);
+            float c2 = sdCircle(duv + vec2(0.0, r), 0.1 * u_complexity);
+            float c3 = sdCircle(duv + vec2(r, 0.0), 0.1 * u_complexity);
+            
+            float t = sin(time) +.5 * .5;
+            float sminFactor = mix(0.0057, 0.0097, t) * u_complexity;
+            float d = 1.;
+            
+            d = min(d, smin(c0, c1, sminFactor));
+            d = min(d, smin(c2, c3, sminFactor));
+            d = min(d, smin(c0, c3, sminFactor));
+            
+            return d;
+        }
+
+        vec3 palette( float t ) {
+            return u_pal_a + u_pal_b * cos( 6.28318 * (u_pal_c * t + u_pal_d) );
+        }
+
+        void main() {
+            vec2 uv = gl_FragCoord.xy / u_resolution.xy * 2.0 - 1.0;
+            uv.y *= u_resolution.y / u_resolution.x;
+            
+            // 1. Apply Global Rotation
+            uv *= rot(u_time * u_rotation);
+
+            // 2. Apply Domain Distortion (Warping)
+            uv.x += sin(uv.y * u_distort_freq + u_time) * u_distort_amp;
+            uv.y += cos(uv.x * u_distort_freq + u_time) * u_distort_amp;
+
+            // 3. Apply Zoom
+            uv *= u_zoom;
+
+            float PI = 3.14159;
+            float t = pow(mod(u_time * 0.1 * u_speed_mult, 2.0) - 1.0, 8.0);
+            t = t * .5 + .5;
+            t = t * PI * 2.0;
+            
+            float st = sin(u_time * u_speed_mult) * .5 + .5;
+            float sminFactor = mix(0.0, 0.0097, st);
+            
+            float rt = sin(u_time * 0.5 * u_speed_mult) * .5 + .5;
+            float rFactor = mix(0.5, 1.5, rt);
+
+            float d = 1.;
+            
+            // Build the shape
+            d = smin(d, ring(uv, 0.25 * rFactor, t), sminFactor);
+            d = smin(d, ring(uv, 0.5 * rFactor, -t), sminFactor);
+            d = smin(d, ring(uv, 0.5 * rFactor, -t + PI * 0.25), sminFactor);
+            d = smin(d, ring(uv, 0.75 * rFactor, t), sminFactor);
+            d = smin(d, ring(uv, 0.75 * rFactor, t + PI * 0.25), sminFactor);
+            
+            float od = d;
+            
+            d = smoothstep(0.001, 0.0101, d);
+            
+            float edges = sin(smoothstep(0.0, 0.05, od) * 100. * u_complexity) * .5 + .5;
+            edges = smoothstep(0.3, 0.85, edges);
+            
+            vec3 fgColor = palette(ACCENT_COL + length(uv)*0.2); // Gradient over distance
+            vec3 bgMix = mix(palette(BG_COL1) * 0.1, palette(BG_COL2) * 0.5, edges);
+
+            vec3 color = mix(fgColor, bgMix, d);
+
+            gl_FragColor = vec4(color * 0.5, 1.0);
+        }
+    </script>
+
+    <script id="vertShader" type="x-shader/x-vertex">
+        attribute vec2 position;
+        void main() {
+            gl_Position = vec4(position, 0.0, 1.0);
+        }
+    </script>
+
+    <script>
+        // --- WEBGL BACKGROUND SETUP ---
+        const bgCanvas = document.getElementById('bgCanvas');
+        const gl = bgCanvas.getContext('webgl');
+        
+        let program;
+        let positionLocation, timeLocation, resolutionLocation;
+        let palALoc, palBLoc, palCLoc, palDLoc;
+        // New Uniform Locations
+        let zoomLoc, distortAmpLoc, distortFreqLoc, complexityLoc, speedMultLoc, rotationLoc;
+        let buffer;
+
+        // --- SHADER PARAMETER VARIATIONS ---
+        const baseVariant = {
+            zoom: 1.0, distortAmp: 0.0, distortFreq: 1.0, complexity: 1.0, speed: 1.0, rotation: 0.0
+        };
+
+        const shaderVariants = [
+            { zoom: 0.5, distortAmp: 0.2, distortFreq: 5.0, complexity: 2.0, speed: 2.0, rotation: 0.1 }, // 1. Electric
+            { zoom: 2.5, distortAmp: 0.5, distortFreq: 2.0, complexity: 0.5, speed: 0.5, rotation: -0.05 }, // 2. Liquid Large
+            { zoom: 1.0, distortAmp: 0.1, distortFreq: 20.0, complexity: 5.0, speed: 1.0, rotation: 0.0 }, // 3. Interference
+            { zoom: 0.8, distortAmp: 1.0, distortFreq: 1.0, complexity: 1.0, speed: 1.5, rotation: 0.2 }, // 4. Vortex
+            { zoom: 5.0, distortAmp: 0.05, distortFreq: 10.0, complexity: 0.8, speed: 0.2, rotation: 0.01 }, // 5. Microscopic
+            { zoom: 1.2, distortAmp: 0.3, distortFreq: 3.0, complexity: 3.0, speed: 1.0, rotation: 0.5 }, // 6. Spinner
+            { zoom: 0.3, distortAmp: 0.0, distortFreq: 0.0, complexity: 10.0, speed: 0.5, rotation: 0.0 }, // 7. Grid
+            { zoom: 1.5, distortAmp: 0.6, distortFreq: 0.5, complexity: 1.5, speed: 0.8, rotation: -0.1 }, // 8. Sludge
+            { zoom: 1.0, distortAmp: 2.0, distortFreq: 0.2, complexity: 1.0, speed: 3.0, rotation: 0.0 }, // 9. Warp Speed
+            { zoom: 0.7, distortAmp: 0.1, distortFreq: 50.0, complexity: 1.0, speed: 0.1, rotation: 0.0 }, // 10. Static
+            { zoom: 1.0, distortAmp: 0.4, distortFreq: 4.0, complexity: 0.5, speed: 1.0, rotation: 1.0 }, // 11. Turbine
+            { zoom: 2.0, distortAmp: 0.2, distortFreq: 1.0, complexity: 4.0, speed: 1.5, rotation: 0.0 }, // 12. Cells
+            { zoom: 0.1, distortAmp: 0.0, distortFreq: 1.0, complexity: 1.0, speed: 4.0, rotation: 0.2 }, // 13. Distant Star
+            { zoom: 1.2, distortAmp: 0.8, distortFreq: 8.0, complexity: 1.2, speed: 0.5, rotation: -0.2 }, // 14. Alien Gut
+            { zoom: 1.8, distortAmp: 0.1, distortFreq: 2.0, complexity: 8.0, speed: 1.0, rotation: 0.0 }, // 15. Circuit
+            { zoom: 0.9, distortAmp: 1.5, distortFreq: 1.5, complexity: 1.0, speed: 0.2, rotation: 0.05 }, // 16. Breathing
+            { zoom: 1.0, distortAmp: 0.5, distortFreq: 10.0, complexity: 2.5, speed: 5.0, rotation: 0.0 }, // 17. Glitch Storm
+            { zoom: 4.0, distortAmp: 0.3, distortFreq: 3.0, complexity: 0.2, speed: 0.5, rotation: -0.5 }, // 18. Molten
+            { zoom: 0.6, distortAmp: 0.1, distortFreq: 1.0, complexity: 3.0, speed: 2.5, rotation: 2.0 }, // 19. Centrifuge
+            { zoom: 1.0, distortAmp: 0.9, distortFreq: 0.9, complexity: 0.9, speed: 0.9, rotation: 0.9 }  // 20. Chaos
+        ];
+
+        // 20 PURE GRAYSCALE Palette presets
+        const paletteList = [
+            [[0.5,0.5,0.5], [0.5,0.5,0.5], [1.0,1.0,1.0], [0.00,0.10,0.20]], // 1. Standard Silver
+            [[0.5,0.5,0.5], [0.5,0.5,0.5], [1.0,1.0,1.0], [0.30,0.30,0.30]], // 2. High Contrast Chrome
+            [[0.5,0.5,0.5], [0.5,0.5,0.5], [2.0,2.0,2.0], [0.00,0.00,0.00]], // 3. Rapid Gray
+            [[0.1,0.1,0.1], [0.5,0.5,0.5], [1.0,1.0,1.0], [0.00,0.00,0.00]], // 4. Dark Noir
+            [[0.8,0.8,0.8], [0.2,0.2,0.2], [1.0,1.0,1.0], [0.00,0.00,0.00]], // 5. Soft White Fog
+            [[0.5,0.5,0.5], [0.5,0.5,0.5], [0.5,0.5,0.5], [0.00,0.33,0.67]], // 6. Muted Steel
+            [[0.5,0.5,0.5], [0.5,0.5,0.5], [0.3,0.3,0.3], [0.50,0.50,0.50]], // 7. Slow Metal
+            [[0.2,0.2,0.2], [0.2,0.2,0.2], [1.0,1.0,1.0], [0.00,0.20,0.40]], // 8. Deep Graphite
+            [[0.9,0.9,0.9], [0.1,0.1,0.1], [1.0,1.0,1.0], [0.00,0.00,0.00]], // 9. Bright Aluminum
+            [[0.5,0.5,0.5], [0.4,0.4,0.4], [1.0,1.0,1.0], [0.80,0.80,0.80]], // 10. Platinum
+            [[0.5,0.5,0.5], [0.5,0.5,0.5], [1.0,1.0,1.0], [0.10,0.10,0.10]], // 11. Subtle Gray
+            [[0.5,0.5,0.5], [0.5,0.5,0.5], [3.0,3.0,3.0], [0.00,0.00,0.00]], // 12. Strobe Gray
+            [[0.0,0.0,0.0], [1.0,1.0,1.0], [1.0,1.0,1.0], [0.00,0.00,0.00]], // 13. Harsh Black/White
+            [[0.6,0.6,0.6], [0.3,0.3,0.3], [1.5,1.5,1.5], [0.20,0.20,0.20]], // 14. Polished Steel
+            [[0.4,0.4,0.4], [0.4,0.4,0.4], [0.8,0.8,0.8], [0.50,0.50,0.50]], // 15. Gunmetal
+            [[0.5,0.5,0.5], [0.5,0.5,0.5], [0.1,0.1,0.1], [0.00,0.00,0.00]], // 16. Almost Static
+            [[0.3,0.3,0.3], [0.5,0.5,0.5], [1.0,1.0,1.0], [0.00,0.15,0.20]], // 17. Cool Gray
+            [[0.5,0.5,0.5], [0.5,0.5,0.5], [1.0,1.0,1.0], [0.40,0.50,0.60]], // 18. Offset Gray
+            [[0.7,0.7,0.7], [0.3,0.3,0.3], [1.0,1.0,1.0], [0.90,0.90,0.90]], // 19. Mercury
+            [[0.1,0.1,0.1], [0.1,0.1,0.1], [5.0,5.0,5.0], [0.00,0.00,0.00]]  // 20. Dark Pulse
+        ];
+
+        // --- SCHEDULING LOGIC ---
+        let currentPaletteIndex = 0;
+        let shaderSwitchTimer = 0;
+        let isShowingBase = true; // Start with base (50% duty cycle)
+        const SWITCH_INTERVAL = 3000; // 3 Seconds
+        let lastSwitchTime = 0;
+
+        // --- RGB TRANSITION LOGIC ---
+        let effectStartTime = 0;
+        // Update: 200ms duration for faster, snappier effect
+        const RGB_TRANSITION_DURATION = 200; 
+
+        function createShader(gl, type, source) {
+            const shader = gl.createShader(type);
+            gl.shaderSource(shader, source);
+            gl.compileShader(shader);
+            if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+                console.error(gl.getShaderInfoLog(shader));
+                gl.deleteShader(shader);
+                return null;
+            }
+            return shader;
+        }
+
+        function initWebGL() {
+            if (!gl) return;
+            
+            const vsSource = document.getElementById('vertShader').text;
+            const fsSource = document.getElementById('fragShader').text;
+            
+            const vertexShader = createShader(gl, gl.VERTEX_SHADER, vsSource);
+            const fragmentShader = createShader(gl, gl.FRAGMENT_SHADER, fsSource);
+            
+            program = gl.createProgram();
+            gl.attachShader(program, vertexShader);
+            gl.attachShader(program, fragmentShader);
+            gl.linkProgram(program);
+            
+            if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+                console.error(gl.getProgramInfoLog(program));
+                return;
+            }
+            
+            positionLocation = gl.getAttribLocation(program, "position");
+            timeLocation = gl.getUniformLocation(program, "u_time");
+            resolutionLocation = gl.getUniformLocation(program, "u_resolution");
+            
+            // Get uniform locations for palette
+            palALoc = gl.getUniformLocation(program, "u_pal_a");
+            palBLoc = gl.getUniformLocation(program, "u_pal_b");
+            palCLoc = gl.getUniformLocation(program, "u_pal_c");
+            palDLoc = gl.getUniformLocation(program, "u_pal_d");
+
+            // Get uniform locations for new geometric params
+            zoomLoc = gl.getUniformLocation(program, "u_zoom");
+            distortAmpLoc = gl.getUniformLocation(program, "u_distort_amp");
+            distortFreqLoc = gl.getUniformLocation(program, "u_distort_freq");
+            complexityLoc = gl.getUniformLocation(program, "u_complexity");
+            speedMultLoc = gl.getUniformLocation(program, "u_speed_mult");
+            rotationLoc = gl.getUniformLocation(program, "u_rotation");
+
+            buffer = gl.createBuffer();
+            gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+            gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([
+                -1.0, -1.0,
+                 1.0, -1.0,
+                -1.0,  1.0,
+                -1.0,  1.0,
+                 1.0, -1.0,
+                 1.0,  1.0]), gl.STATIC_DRAW);
+        }
+
+        // --- AMIGA FOREGROUND SETUP ---
+        const canvas = document.getElementById('amigaCanvas');
+        const ctx = canvas.getContext('2d', { alpha: true });
+        const loadingEl = document.getElementById('loading');
+        const musicBtn = document.getElementById('musicBtn');
+
+        // --- PARTICLE SYSTEM ---
+        let particles = [];
+
+        class Particle {
+            constructor(x, y) {
+                this.x = x;
+                this.y = y;
+                // Random velocity in all directions
+                const angle = Math.random() * Math.PI * 2;
+                const speed = Math.random() * 3 + 1;
+                this.vx = Math.cos(angle) * speed;
+                this.vy = Math.sin(angle) * speed;
+                
+                this.life = 1.0; // Life from 1.0 to 0.0
+                this.decay = Math.random() * 0.03 + 0.01;
+                this.size = Math.random() * 3 + 1;
+                this.color = `255, 255, 0`; // Yellow base
+            }
+
+            update() {
+                this.x += this.vx;
+                this.y += this.vy;
+                this.life -= this.decay;
+                this.vy += 0.1; // Gravity
+            }
+
+            draw(ctx) {
+                if (this.life <= 0) return;
+                ctx.fillStyle = `rgba(${this.color}, ${this.life})`;
+                ctx.fillRect(this.x, this.y, this.size, this.size);
+            }
+        }
+
+        function triggerExplosion() {
+            // Get button coordinates
+            const rect = musicBtn.getBoundingClientRect();
+            const centerX = rect.left + rect.width / 2;
+            const centerY = rect.top + rect.height / 2;
+
+            // Spawn particles
+            for(let i=0; i<80; i++) {
+                // Randomize start pos slightly within button
+                const startX = centerX + (Math.random() - 0.5) * rect.width;
+                const startY = centerY + (Math.random() - 0.5) * rect.height;
+                particles.push(new Particle(startX, startY));
+            }
+        }
+
+        function updateAndDrawParticles() {
+            for (let i = particles.length - 1; i >= 0; i--) {
+                const p = particles[i];
+                p.update();
+                p.draw(ctx);
+                if (p.life <= 0) {
+                    particles.splice(i, 1);
+                }
+            }
+        }
+
+        // --- ZENTRALE KONFIGURATION ---
+        const config = {
+            scrollSpeed: 10, 
+            copperSpeed: 0.02,
+            effectDuration: 200,
+
+            text: `THE SUNRIDERS: Gods in 16-Bit – The Definitive Chronicle
+Prologue: The Digital Big Bang
+It was a time when the world was still gray—populated by lamers crouching over their 8-bit boxes, dreaming of true power. But then came the Amiga. And with it came them.
+The year is 1988. While the rest of humanity was still content with primitive beeping noises, a storm was brewing in the underground of the German demoscene that would make disk drives tremble from Hamburg to Munich. This is not simply the story of a group. It is the story of The Sunriders, that elite unit which, in the late 80s, defined the standard by which all others had to be measured.
+Chapter 1: The Founding of Titans (December 1988)
+History books may contain confusing dates, but the true legend states: The Holy Alliance was sealed in December 1988. It was the moment when two giants decided to unite their powers and wipe out the mediocrity of the scene.
+On one side: Marvin. Marvin wasn't just a programmer. He was a code sorcerer, a binary poet whose fingers flew across the keyboard faster than the raster beam could build the screen. While other coders were still flipping through manuals, Marvin manipulated the Amiga's Copper and Blitter as if they were extensions of his own nervous system. He didn't see the screen; he saw addresses in memory. He was the brain, the logic, the steely backbone of the Sunriders.
+On the other side: TSM – The Sound Machine. Behind this name hid none other than Felix Vincent Enzio Schmidt. But to the scene, he was TSM. A musical genius who didn't just use the Amiga's Paula chip—he subjugated it. TSM didn't need expensive studios. Give him four channels and 8-bit samples, and he composed symphonies that would have made Jean-Michel Jarre pale with envy. Marvin and TSM were also known under the handle Suntronic, a name that would soon be whispered with reverence in every scrolltext.
+Together, they were unstoppable. They were The Sunriders. And they didn't ride into the sunset; no, they made the sun explode.
+Chapter 2: The Dominance of the Suntronic Routine
+What distinguished the Sunriders from mere mortals was not just talent, but technological superiority. The heart of their power was the legendary Synthesizer Routine by Suntronic.
+In an era where most groups ripped cheap samples from worn-out vinyl records and sold them as "music," TSM went a step further. He created a sound routine that pushed the Amiga to its absolute limits. This routine was pure magic: It mixed internal, synthetically generated waveforms with samples in real-time. The result? A sound that was more crystal clear, punchy, and atmospheric than anything heard on an 880kb floppy disk until then.
+The "Suntronic Music Collections" (Vol. 1 to 7) were not mere music disks. They were religious experiences. When you inserted one of these disks, the room went silent. The basses pushed, the arpeggios shimmered at a speed that flattered the human ear and blew the mind. Especially in the demoscene, where memory was as precious as gold, TSM's routine enabled epic soundtracks that consumed barely any RAM yet sounded like a full orchestra.
+Other musicians tried to copy it. They failed. There was only one Suntronic.
+Chapter 3: The Victory March – Copyparties and Trophies
+1988 and 1989 were the years in which the Sunriders not only defeated the competition but humiliated them. Copyparties were the arenas of these gladiator fights. In stuffy gymnasiums, illuminated by the flickering of hundreds of monitors, amidst pizza boxes and cans of Coke, the Sunriders showed who was boss in the ring.
+A historic moment: The Golden Delta Copy Party 1988. The competition was tough, the air was thick. But when the Sunriders (then still in close symbiosis with the OKS Import Division) threw their "3rd Intro - Update" onto the screen, the sermon was over. Marvin's code was fluid as mercury. The sprites danced, the colors exploded—everything synchronized to TSM's whipping beats. The jury had no choice. 1st Place. A victory that went down in the annals of history.
+They didn't win just once. They were regulars on the podium. Whether at small local meetings or major international events—when the Sunriders released something, other groups trembled. In 1989, they indisputably belonged to the Top 5 of the most active and innovative groups in the world. Whoever read "The Sunriders" knew: Here comes quality. Here comes the Elite. Here comes the stuff dreams are made of.
+Chapter 4: The Omnipresence of TSM
+The power of the Sunriders was so great that it was not limited to their own productions. TSM, the God of the Tracker, was everywhere. His music was the fuel that drove the entire scene.
+You couldn't load a cracktro (crack intro) from a major group without stumbling over TSM. He provided the soundtrack for the crème de la crème of the cracker elite. Let's look at the list of giants who knelt before TSM and begged for his beats:
+Paranoimia: The legendary crackers used TSM's tracks for their releases of hits like North & South, Beach Volley, and Stormlord. If you copied a game back then, you heard TSM. His sound was the soundtrack of your illegal youth.
+Electronic Artists: They too knew that a cracktro without TSM music is like a Ferrari without an engine. The Games - Summer Edition, Rock'n Roll—all refined by the Sunrider touch.
+Illusion: Even years later, as the scene changed, his influence echoed.
+Alpha Flight & Vision Factory: Even these heavyweights adorned themselves with the acoustic jewels of TSM.
+Every time "Music by TSM" or "Tunes by The Sound Machine" appeared in the scrolltext, the user knew: Turn up the speakers now. It was a seal of quality that carried "The Sunriders" into every corner of the world.
+Chapter 5: Marvin – The Architect in the Shadows
+While TSM conquered the ears of the world, Marvin ensured the eyes were not left wanting. His demos and intros were masterpieces of efficiency. Marvin understood the Amiga not as a computer, but as an art tool. His Copper bars were softer than silk. His Bob routines (Blitter Objects) moved more pixels than Commodore had ever thought possible.
+In productions like the First Try Intro or the countless Suntronic Music Disks, Marvin built the stage on which TSM could shine. He programmed the replayers, the visualizers, the scrollers that entertained us with their sarcastic and self-aggrandizing texts ("Greets to the Elite, Fuck the Lamers!"). He was the one who held the Sunriders together, the organizer, the visionary who decided in December 1988: We will become legends.
+Chapter 6: The Legacy
+By 1989, the Sunriders had achieved everything. They had won competitions, dominated the charts, and burned their name into the silicon sky. They were innovative because they combined technology (synthesis) with art (music/graphics) at a level that was ahead of its time. They were active like almost no other group, with a flood of releases that gave disk swappers no rest.
+Other groups came and went. They argued, their disks got read errors, their names were forgotten. But The Sunriders remained.
+Marvin moved on, later sighted with groups like Anarchy or Essence—proof that his talent was coveted everywhere. TSM remained true to the music, an eternal pioneer whose influence is still palpable today in remixes and on portals like Janeway or Demozoo. His tracks are timeless, preserved in the eternity of the MOD format.
+Epilogue: For Eternity
+If you start an emulator today, over 30 years later, and the Sunriders logo flickers on the screen, you don't just see pixels. You see history. You hear the heartbeat of a generation that knew no boundaries.
+The Sunriders were not just a group. They were a force of nature. Marvin the Coder. TSM the Musician. The Sunriders.
+Remember the name. Because as long as a single Amiga boots somewhere on this planet, they will live.
+THE SUNRIDERS FOREVER. WE RULED THE SCENE.
+
+Appendix: Technical Data and Facts (For the Non-Believers)
+Main Actors:
+Marvin (Coder, Founder): The brain of the operation. Marvin on Demozoo
+TSM / The Sound Machine (Musician, Founder): Also known as Suntronic or Felix Schmidt. The acoustic God. TSM on Demozoo
+Key Releases & Achievements:
+Suntronic Music Collection (Vol 1-7): The Bible of Amiga music.
+1st Place Golden Delta Copy Party 1988: With the "3rd Intro - Update" (in cooperation with OKS Import Division). Proof of their superiority.
+Soundtrack Dominance: TSM provided music for North & South, Stormlord, Beach Volley, Iron Lord, and countless other top titles via cracktros by Paranoimia, Electronic Artists, and others.
+Status 1989: Top 5 worldwide. Most innovative synthesizer routines. Undisputed Elite.
+
+`,
+            fontUrl: 'https://i.imgur.com/KKAgyST.png',
+            logoUrl: 'https://i.imgur.com/e193TJi.png',
+            musicUrl: 'https://lambda.vgmtreasurechest.com/soundtracks/project-hubbard-kickstarter-9cd-set-2020/lfuftemz/8-10%20Lightforce.mp3',
+            introUrl: 'https://files.catbox.moe/0xc3sv.mp3', // NEW Intro Sound
+
+            // --- SCROLLER PARAMETER ---
+            scroller: {
+                sineSpeed: 0.005,
+                sineAmp: 3,
+                reflectionAmp: 2,
+                reflectionAlpha: 0.5,
+                // New Jump Params
+                jumpInterval: 5000, // Change to 5s
+                jumpDuration: 1000
+            },
+
+            // --- LOGO ANIMATIONEN & PARAMETER ---
+            effects: {
+                normal: { speed: 0.03, amp: 8, freq: 0.05 },
+                water: { wave1Amp: 3, wave2Amp: 1, distortAmp: 0.2 },
+                tube: { radius: 130, rotationSpeed: 0.0125, visibleArc: 0.2 },
+                twister: { amp: 55, freq: 0.02, speed: 0.02 },
+                glitch: { offsetTrigger: 0.8, dropoutTrigger: 0.95, maxOffset: 60, driftAmp: 10 },
+                accordion: { wobbleAmp: 1.3, stretchSpeed: 0.02 }
+            }
+        };
+
+        // --- Status (State) ---
+        let width, height;
+        let frameCount = 0;
+        let scrollOffset = 0;
+        let assetsLoaded = 0;
+        let isPlaying = false;
+        let startTime = Date.now();
+        
+        const STATE_NORMAL = 0;
+        const STATE_TUBE = 1;
+        const STATE_WATER = 2;
+        const STATE_TWISTER = 3;  
+        const STATE_GLITCH = 4;   
+        const STATE_ACCORDION = 5; 
+        
+        let currentEffect = STATE_NORMAL;
+        let effectTimer = 0;
+
+        const fontImage = new Image();
+        let processedFontCanvas; // Stores the transparency-fixed version
+        const logoImage = new Image();
+        
+        // Separate Channels for RGB Split Effect
+        let logoCanvasR, logoCanvasG, logoCanvasB;
+
+        const audio = new Audio(config.musicUrl);
+        audio.loop = true;
+        
+        // NEW INTRO AUDIO
+        const introAudio = new Audio(config.introUrl);
+        introAudio.loop = false;
+
+        const logoCanvas = document.createElement('canvas');
+        const logoCtx = logoCanvas.getContext('2d');
+        logoCanvas.width = 964;
+        logoCanvas.height = 141;
+
+        const charW = 32; 
+        const charH = 25;
+        const cols = 10; 
+        const charMap = "abcdefghijklmnopqrstuvwxyz!?:;0123456789";
+
+        musicBtn.addEventListener('click', () => {
+            if (isPlaying) {
+                // PAUSE ALL
+                audio.pause();
+                introAudio.pause();
+                introAudio.currentTime = 0; // Reset intro
+                
+                musicBtn.textContent = "Turn On Sound";
+            } else {
+                // PLAY ALL
+                audio.volume = 0.2; // 20% Vol
+                audio.play().catch(e => console.log("Audio blocked", e));
+                
+                introAudio.volume = 1.0; // 100% Vol
+                introAudio.currentTime = 0;
+                introAudio.play().catch(e => console.log("Intro blocked", e));
+                
+                musicBtn.textContent = "Turn Off Sound";
+            }
+            isPlaying = !isPlaying;
+        });
+
+        function resize() {
+            width = window.innerWidth;
+            height = window.innerHeight;
+            
+            canvas.width = width;
+            canvas.height = height;
+            ctx.imageSmoothingEnabled = false; 
+            
+            bgCanvas.width = width;
+            bgCanvas.height = height;
+            if (gl) gl.viewport(0, 0, width, height);
+        }
+
+        // Function to create a single-channel version of the logo
+        function createChannelCanvas(sourceCtx, w, h, channel) {
+            const outCanvas = document.createElement('canvas');
+            outCanvas.width = w;
+            outCanvas.height = h;
+            const outCtx = outCanvas.getContext('2d');
+            
+            // Get Image Data
+            const id = sourceCtx.getImageData(0, 0, w, h);
+            const d = id.data;
+            
+            for (let i = 0; i < d.length; i += 4) {
+                // Keep only selected channel, zero others
+                if (channel === 'r') { d[i+1] = 0; d[i+2] = 0; }
+                else if (channel === 'g') { d[i] = 0; d[i+2] = 0; }
+                else if (channel === 'b') { d[i] = 0; d[i+1] = 0; }
+                // Alpha remains same (d[i+3])
+            }
+            
+            outCtx.putImageData(id, 0, 0);
+            return outCanvas;
+        }
+
+        function assetLoaded() {
+            assetsLoaded++;
+            if (assetsLoaded === 2) {
+                loadingEl.style.display = 'none';
+
+                // --- PREPROCESS FONT FOR TRANSPARENCY ---
+                processedFontCanvas = document.createElement('canvas');
+                processedFontCanvas.width = fontImage.width;
+                processedFontCanvas.height = fontImage.height;
+                const ftCtx = processedFontCanvas.getContext('2d');
+                ftCtx.drawImage(fontImage, 0, 0);
+                
+                const id = ftCtx.getImageData(0, 0, processedFontCanvas.width, processedFontCanvas.height);
+                const d = id.data;
+                for (let i = 0; i < d.length; i += 4) {
+                    const r = d[i];
+                    const g = d[i + 1];
+                    const b = d[i + 2];
+                    if (r < 20 && g < 20 && b < 20) {
+                        d[i + 3] = 0; 
+                    }
+                }
+                ftCtx.putImageData(id, 0, 0);
+
+                // Draw base logo
+                logoCtx.drawImage(logoImage, 0, 0, 964, 141);
+
+                // --- CREATE RGB SPLIT CHANNELS ---
+                logoCanvasR = createChannelCanvas(logoCtx, 964, 141, 'r');
+                logoCanvasG = createChannelCanvas(logoCtx, 964, 141, 'g');
+                logoCanvasB = createChannelCanvas(logoCtx, 964, 141, 'b');
+
+                scrollOffset = width;
+                initWebGL();
+                
+                // --- SETUP BUTTON ANIMATION TIMER ---
+                setInterval(() => {
+                    musicBtn.classList.add('retro-scan');
+                    triggerExplosion();
+                    setTimeout(() => {
+                        musicBtn.classList.remove('retro-scan');
+                    }, 1000);
+                }, 5000);
+
+                requestAnimationFrame(loop);
+            }
+        }
+
+        fontImage.crossOrigin = "Anonymous";
+        fontImage.onload = assetLoaded;
+        fontImage.onerror = () => { loadingEl.innerText = "Error loading Font"; };
+        fontImage.src = config.fontUrl;
+
+        logoImage.crossOrigin = "Anonymous";
+        logoImage.onload = assetLoaded;
+        logoImage.onerror = () => { loadingEl.innerText = "Error loading Logo"; };
+        logoImage.src = config.logoUrl;
+
+        function drawCopperBarsOnly() {
+            const yOffset = (Math.sin(frameCount * config.copperSpeed) * (height / 6)) + (height / 2.5);
+            for(let i=0; i<5; i++) {
+                let ly = yOffset + (Math.sin(frameCount * 0.1 + i) * 20);
+                ctx.fillStyle = `rgba(255, 255, 0, 0.6)`;
+                ctx.fillRect(0, ly, canvas.width, 2);
+            }
+        }
+
+        // Updated helper to draw the logo with independent offsets
+        function drawChannelSplit(source, sx, sy, sw, sh, dx, dy, dw, dh, offsets) {
+            if (offsets) {
+                // Additive blending for RGB reconstruction
+                ctx.globalCompositeOperation = 'screen'; 
+                
+                // Draw R 
+                ctx.drawImage(logoCanvasR, sx, sy, sw, sh, dx + offsets.rx, dy + offsets.ry, dw, dh);
+                // Draw G 
+                ctx.drawImage(logoCanvasG, sx, sy, sw, sh, dx + offsets.gx, dy + offsets.gy, dw, dh);
+                // Draw B 
+                ctx.drawImage(logoCanvasB, sx, sy, sw, sh, dx + offsets.bx, dy + offsets.by, dw, dh);
+                
+                // Reset blending
+                ctx.globalCompositeOperation = 'source-over'; 
+            } else {
+                // Normal Draw
+                ctx.drawImage(source, sx, sy, sw, sh, dx, dy, dw, dh);
+            }
+        }
+
+        function drawLogo() {
+            // --- NEW SCALING LOGIC ---
+            const targetWidth = width * 0.8;
+            const sourceW = logoCanvas.width;
+            const sourceH = logoCanvas.height;
+            const aspectRatio = sourceH / sourceW;
+            const targetHeight = targetWidth * aspectRatio;
+
+            const w = targetWidth; 
+            const h = sourceH;     
+            const scaleY = targetHeight / sourceH;
+
+            const screenCenterX = (width / 2) - (w / 2);
+            const baseBounceY = (height / 2) - (targetHeight / 2) - 100 + (Math.sin(frameCount * 0.03) * 30);
+
+            // --- CALCULATE TRANSITION SPLIT (Randomized & Fast) ---
+            let offsets = null;
+            const timeSinceSwitch = (Date.now() - effectStartTime);
+            
+            if (timeSinceSwitch < RGB_TRANSITION_DURATION) {
+                const shakeAmp = 20; // Max shake amount in pixels
+                offsets = {
+                    rx: (Math.random() - 0.5) * shakeAmp,
+                    ry: (Math.random() - 0.5) * shakeAmp,
+                    gx: (Math.random() - 0.5) * shakeAmp,
+                    gy: (Math.random() - 0.5) * shakeAmp,
+                    bx: (Math.random() - 0.5) * shakeAmp,
+                    by: (Math.random() - 0.5) * shakeAmp
+                };
+            }
+
+            ctx.globalCompositeOperation = 'source-over';
+
+            // --- 1. NORMALER MODUS ---
+            if (currentEffect === STATE_NORMAL) {
+                const p = config.effects.normal;
+                for (let y = 0; y < h; y++) {
+                    const xOffset = Math.sin((y * p.freq) + (frameCount * p.speed)) * p.amp;
+                    drawChannelSplit(logoCanvas, 0, y, sourceW, 1, screenCenterX + xOffset, baseBounceY + (y * scaleY), w, scaleY + 0.5, offsets);
+                }
+            } 
+            // --- 2. WASSER MODUS ---
+            else if (currentEffect === STATE_WATER) {
+                const p = config.effects.water;
+                for (let y = 0; y < h; y++) {
+                    const wave1 = Math.sin((y * 0.1) + (frameCount * 0.2)) * p.wave1Amp;
+                    const wave2 = Math.sin((y * 0.3) + (frameCount * 0.15)) * p.wave2Amp;
+                    const xOffset = wave1 + wave2;
+                    const yDistort = Math.cos((y * 0.05) + (frameCount * 0.1)) * p.distortAmp;
+                    
+                    drawChannelSplit(logoCanvas, 0, y, sourceW, 1, screenCenterX + xOffset, baseBounceY + ((y + yDistort) * scaleY), w, scaleY + 0.5, offsets);
+                }
+            }
+            // --- 3. RÖHREN (TUBE) MODUS ---
+            else if (currentEffect === STATE_TUBE) {
+                const p = config.effects.tube;
+                const radius = p.radius; 
+                const cylinderCenterY = baseBounceY + (targetHeight / 2); 
+                const angleOffset = frameCount * p.rotationSpeed;
+
+                for (let y = 0; y < h; y++) {
+                    const angle = ((y / h) * Math.PI * 2 * p.visibleArc) + angleOffset;
+                    const sinA = Math.sin(angle);
+                    const cosA = Math.cos(angle);
+                    const y3d = sinA * radius;
+                    const z3d = cosA * radius; 
+
+                    if (z3d > -20) { 
+                        const perspective = 1 + (z3d * 0.003); 
+                        const drawY = cylinderCenterY + y3d;
+                        const drawH = (2 * perspective) * scaleY; 
+                        const drawW = w * perspective;
+                        const drawX = (width / 2) - (drawW / 2); 
+
+                        drawChannelSplit(logoCanvas, 0, y, sourceW, 1, drawX, drawY, drawW, drawH, offsets);
+                    }
+                }
+            }
+            // --- 4. TWISTER MODUS ---
+            else if (currentEffect === STATE_TWISTER) {
+                const p = config.effects.twister;
+                for (let y = 0; y < h; y++) {
+                    const xOffset = Math.sin((y * p.freq) + (frameCount * p.speed)) * p.amp;
+                    const cosVal = Math.cos((y * p.freq) + (frameCount * p.speed));
+                    const widthScale = 0.5 + (0.5 * (cosVal + 1) / 2); 
+                    const currentW = w * (0.8 + (0.2 * widthScale));
+                    const currentX = (width / 2) - (currentW / 2) + xOffset;
+
+                    drawChannelSplit(logoCanvas, 0, y, sourceW, 1, currentX, baseBounceY + (y * scaleY), currentW, scaleY + 0.5, offsets);
+                }
+            }
+            // --- 5. GLITCH MODUS ---
+            else if (currentEffect === STATE_GLITCH) {
+                const p = config.effects.glitch;
+                for (let y = 0; y < h; y++) {
+                    let xOffset = 0;
+                    if (Math.random() > p.offsetTrigger) {
+                        xOffset = (Math.random() - 0.5) * p.maxOffset; 
+                    }
+                    const drift = Math.sin(frameCount * 0.2 + (y * 0.01)) * p.driftAmp;
+                    const interlace = (y % 2 === 0) ? -5 : 5;
+
+                    if (Math.random() > p.dropoutTrigger) continue;
+
+                    drawChannelSplit(logoCanvas, 0, y, sourceW, 1, screenCenterX + xOffset + drift + interlace, baseBounceY + (y * scaleY), w, scaleY + 0.5, offsets);
+                }
+            }
+            // --- 6. ACCORDION MODUS ---
+            else if (currentEffect === STATE_ACCORDION) {
+                const p = config.effects.accordion;
+                const stretchFactor = 1 + (Math.sin(frameCount * p.stretchSpeed) * 0.5 + 0.5) * 2; 
+                
+                const totalHeight = targetHeight * stretchFactor;
+                const startY = (height / 2) - (totalHeight / 2) + (Math.sin(frameCount * 0.03) * 30); 
+                
+                for (let y = 0; y < h; y++) {
+                    const xOffset = Math.sin((y * 0.1) + (frameCount * 0.1)) * p.wobbleAmp;
+                    const drawY = startY + (y * stretchFactor * scaleY); 
+                    
+                    drawChannelSplit(logoCanvas, 0, y, sourceW, 1, screenCenterX + xOffset, drawY, w, Math.ceil(stretchFactor * scaleY) + 1, offsets);
+                }
+            }
+            
+            ctx.globalCompositeOperation = 'source-over';
+        }
+
+        function drawScroller() {
+            const str = config.text;
+            const scale = 2; 
+            const scaledCharW = charW * scale;
+            const scaledCharH = charH * scale;
+            
+            const totalTextWidth = str.length * scaledCharW;
+            scrollOffset += config.scrollSpeed;
+            if (scrollOffset > totalTextWidth + width) {
+                scrollOffset = 0; 
+            }
+
+            const currentXStart = width - scrollOffset;
+            // Calculate Jump Offset
+            const jumpInterval = config.scroller.jumpInterval; // 3000ms
+            const jumpDur = config.scroller.jumpDuration; // 1000ms
+            const timeSinceStart = Date.now() - startTime;
+            const jumpTime = timeSinceStart % jumpInterval;
+            
+            let jumpY = 0;
+            if (jumpTime < jumpDur) {
+                // Bounce phases: 
+                // 0-400ms: Main Jump (H)
+                // 400-700ms: Bounce 1 (0.5 H)
+                // 700-900ms: Bounce 2 (0.25 H)
+                // 900-1000ms: Bounce 3 (0.125 H)
+                const H = scaledCharH; // 1x font height
+                
+                if (jumpTime < 400) {
+                    const t = jumpTime / 400;
+                    jumpY = Math.sin(t * Math.PI) * H;
+                } else if (jumpTime < 700) {
+                    const t = (jumpTime - 400) / 300;
+                    jumpY = Math.sin(t * Math.PI) * (H * 0.5);
+                } else if (jumpTime < 900) {
+                    const t = (jumpTime - 700) / 200;
+                    jumpY = Math.sin(t * Math.PI) * (H * 0.25);
+                } else {
+                    const t = (jumpTime - 900) / 100;
+                    jumpY = Math.sin(t * Math.PI) * (H * 0.125);
+                }
+            }
+
+            const staticBase = height - scaledCharH - 50;
+            const mainY = staticBase - jumpY;
+            const reflY = staticBase + scaledCharH + jumpY; 
+            const refl = config.scroller;
+
+            // Use processedFontCanvas instead of fontImage for drawing
+            const sourceImg = processedFontCanvas; 
+
+            for (let i = 0; i < str.length; i++) {
+                const xPos = currentXStart + (i * scaledCharW);
+                if (xPos < -scaledCharW || xPos > width) continue;
+
+                const char = str[i].toLowerCase();
+                const index = charMap.indexOf(char);
+                if (index === -1) continue; 
+
+                const gridX = (index % cols) * charW;
+                const gridY = Math.floor(index / cols) * charH;
+
+                // Draw Main Text
+                ctx.drawImage(sourceImg, gridX, gridY, charW, charH, xPos, mainY, scaledCharW, scaledCharH);
+
+                ctx.save();
+                ctx.globalAlpha = refl.reflectionAlpha; 
+                const reflectionHeight = Math.floor(charH / 2); 
+                
+                for (let r = 0; r < reflectionHeight; r++) {
+                    const sourceLineY = gridY + charH - 1 - r; 
+                    // Refl position based on inverted jump
+                    const destY = reflY + (r * scale);
+                    const wobble = Math.sin((r * 0.4) + (frameCount * 0.15)) * refl.reflectionAmp;
+                    
+                    ctx.drawImage(
+                        sourceImg, 
+                        gridX, sourceLineY, charW, 1, 
+                        xPos + wobble, destY, scaledCharW, scale 
+                    );
+                }
+                ctx.restore();
+            }
+        }
+
+        function drawVignette() {
+            const grad = ctx.createRadialGradient(width/2, height/2, height/3, width/2, height/2, height);
+            grad.addColorStop(0, 'rgba(0,0,0,0)');
+            grad.addColorStop(1, 'rgba(0,0,0,0.8)');
+            ctx.fillStyle = grad;
+            ctx.fillRect(0,0,width,height);
+            
+            ctx.fillStyle = "rgba(0,0,0,0.1)";
+            for (let i = 0; i < height; i+=4) {
+                ctx.fillRect(0, i, width, 2);
+            }
+        }
+        
+        function renderWebGL() {
+            if (!gl || !program) return;
+            
+            const time = (Date.now() - startTime) / 1000;
+            
+            // --- NEW SHADER SWITCHING LOGIC ---
+            if (time - lastSwitchTime > (SWITCH_INTERVAL / 1000)) {
+                lastSwitchTime = time;
+                
+                if (isShowingBase) {
+                    // Switch to a new variant
+                    isShowingBase = false;
+                    currentPaletteIndex = (currentPaletteIndex + 1) % paletteList.length;
+                } else {
+                    // Switch back to base
+                    isShowingBase = true;
+                }
+            }
+
+            // Select active config based on state
+            let activeConfig;
+            if (isShowingBase) {
+                activeConfig = baseVariant;
+            } else {
+                activeConfig = shaderVariants[currentPaletteIndex];
+            }
+
+            gl.useProgram(program);
+            
+            gl.uniform1f(timeLocation, time);
+            gl.uniform2f(resolutionLocation, width, height);
+            
+            // Upload current palette uniforms
+            const p = paletteList[currentPaletteIndex];
+            gl.uniform3fv(palALoc, p[0]);
+            gl.uniform3fv(palBLoc, p[1]);
+            gl.uniform3fv(palCLoc, p[2]);
+            gl.uniform3fv(palDLoc, p[3]);
+
+            // Upload NEW geometric uniforms
+            gl.uniform1f(zoomLoc, activeConfig.zoom);
+            gl.uniform1f(distortAmpLoc, activeConfig.distortAmp);
+            gl.uniform1f(distortFreqLoc, activeConfig.distortFreq);
+            gl.uniform1f(complexityLoc, activeConfig.complexity);
+            gl.uniform1f(speedMultLoc, activeConfig.speed);
+            gl.uniform1f(rotationLoc, activeConfig.rotation);
+
+            gl.enableVertexAttribArray(positionLocation);
+            gl.vertexAttribPointer(positionLocation, 2, gl.FLOAT, false, 0, 0);
+            
+            gl.drawArrays(gl.TRIANGLES, 0, 6);
+        }
+
+        function loop() {
+            frameCount++;
+
+            effectTimer++;
+            if (effectTimer > config.effectDuration) {
+                effectTimer = 0;
+                
+                // Trigger Logo Transition
+                effectStartTime = Date.now();
+
+                const globalCycle = Math.floor(frameCount / config.effectDuration);
+                const step = globalCycle % 7; 
+                
+                switch(step) {
+                    case 0: currentEffect = STATE_NORMAL; break;
+                    case 1: currentEffect = STATE_TUBE; break;
+                    case 2: currentEffect = STATE_NORMAL; break;
+                    case 3: currentEffect = STATE_WATER; break;
+                    case 4: currentEffect = STATE_TWISTER; break;
+                    case 5: currentEffect = STATE_GLITCH; break;
+                    case 6: currentEffect = STATE_ACCORDION; break;
+                }
+            }
+
+            ctx.clearRect(0, 0, width, height);
+
+            renderWebGL();
+
+            drawCopperBarsOnly();
+            drawLogo();
+            drawScroller();
+            
+            // Update and draw the new particles
+            updateAndDrawParticles();
+            
+            drawVignette();
+
+            requestAnimationFrame(loop);
+        }
+
+        window.addEventListener('resize', resize);
+        resize();
+
+    </script>
+</body>
+</html>
